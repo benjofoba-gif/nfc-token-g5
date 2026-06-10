@@ -29,6 +29,8 @@ class TransactionRow extends StatelessWidget {
         return Icons.bluetooth;
       case TransferMethod.wifiDirect:
         return Icons.wifi_tethering;
+      case TransferMethod.nearbyShare:
+        return Icons.share;
       case TransferMethod.qrCode:
         return Icons.qr_code_2;
     }

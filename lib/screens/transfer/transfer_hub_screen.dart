@@ -13,6 +13,7 @@ import '../../providers/token_provider.dart';
 import '../../providers/transfer_provider.dart';
 import '../../widgets/empty_state.dart';
 import 'batch_transfer_screen.dart';
+import 'nearby_share_screen.dart';
 import 'qr_scan_screen.dart';
 import 'transfer_confirm_screen.dart';
 import 'transfer_result_screen.dart';
@@ -129,72 +130,167 @@ class _TransferHubScreenState extends State<TransferHubScreen> {
     );
   }
 
+  void _sendViaNearbyShare(Token token) {
+    if (token.isExpired) {
+      _error('This token has expired and cannot be transferred.');
+      return;
+    }
+    if (token.isOneTimeUse && token.isUsed) {
+      _error('This token has already been used.');
+      return;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => NearbyShareScreen(token: token)),
+    );
+  }
+
+  void _receiveViaNearbyShare() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const NearbyShareScreen()),
+    );
+  }
+
+  void _showTokenPickerForWifiDirect() {
+    final tokens = context.read<TokenProvider>().transferableTokens;
+    if (tokens.isEmpty) {
+      _error('No transferable tokens available.');
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (_) => ListView.builder(
+        itemCount: tokens.length,
+        itemBuilder: (_, index) {
+          final token = tokens[index];
+          return ListTile(
+            leading: CircleAvatar(
+              backgroundColor: AppColors.fromHex(token.colorHex).withValues(alpha: 0.3),
+              child: Text(token.type.emoji),
+            ),
+            title: Text(token.type.label),
+            subtitle: Text(token.metadata ?? 'No description'),
+            onTap: () {
+              Navigator.of(context).pop();
+              _sendViaNearbyShare(token);
+            },
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final tokens = context.watch<TokenProvider>().transferableTokens;
     return Scaffold(
-      appBar: AppBar(title: const Text('Transfer')),
+      appBar: AppBar(title: const Text('Transfert')),
       body: ListView(
         padding: const EdgeInsets.all(AppDimens.md),
         children: [
+          Text('Transfert rapide', style: theme.textTheme.headlineMedium),
+          const SizedBox(height: AppDimens.xs),
+          Text(
+            'Recevez, envoyez et partagez vos jetons en quelques tapotements.',
+            style: theme.textTheme.bodyLarge!.copyWith(color: AppColors.textSecondary),
+          ),
+          const SizedBox(height: AppDimens.lg),
           if (!_nfcAvailable)
             Container(
-              margin: const EdgeInsets.only(bottom: AppDimens.md),
+              margin: const EdgeInsets.only(bottom: AppDimens.lg),
               padding: const EdgeInsets.all(AppDimens.md),
               decoration: BoxDecoration(
-                color: AppColors.warning.withValues(alpha: 0.15),
-                borderRadius: BorderRadius.circular(AppDimens.radiusMedium),
+                color: AppColors.warning.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
               ),
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.warning_amber, color: AppColors.warning),
-                  SizedBox(width: AppDimens.sm),
+                  const Icon(Icons.warning_amber, color: AppColors.warning),
+                  const SizedBox(width: AppDimens.sm),
                   Expanded(
-                      child: Text(
-                          'NFC unavailable — use QR or Bluetooth fallback.')),
+                    child: Text(
+                      'NFC indisponible — utilisez le QR ou Nearby pour continuer.',
+                      style: theme.textTheme.bodyMedium!.copyWith(color: AppColors.textSecondary),
+                    ),
+                  ),
                 ],
               ),
             ),
-          Row(
+          Wrap(
+            spacing: AppDimens.sm,
+            runSpacing: AppDimens.sm,
             children: [
-              Expanded(
+              SizedBox(
+                width: MediaQuery.of(context).size.width / 2 - AppDimens.lg,
                 child: _actionTile(
-                    Icons.download, 'Receive', AppColors.success, _receive),
+                    Icons.move_down, 'Recevoir', AppColors.success, _receive),
               ),
-              const SizedBox(width: AppDimens.sm),
-              Expanded(
-                child: _actionTile(Icons.qr_code_scanner, 'Scan QR',
+              SizedBox(
+                width: MediaQuery.of(context).size.width / 2 - AppDimens.lg,
+                child: _actionTile(Icons.qr_code_scanner, 'Scanner QR',
                     AppColors.accent, _scanQr),
+              ),
+              SizedBox(
+                width: MediaQuery.of(context).size.width / 2 - AppDimens.lg,
+                child: _actionTile(Icons.send_to_mobile, 'Nearby Send',
+                    AppColors.primary, _showTokenPickerForWifiDirect),
+              ),
+              SizedBox(
+                width: MediaQuery.of(context).size.width / 2 - AppDimens.lg,
+                child: _actionTile(Icons.download_rounded, 'Nearby Receive',
+                    AppColors.primary, _receiveViaNearbyShare),
+              ),
+              SizedBox(
+                width: MediaQuery.of(context).size.width - AppDimens.lg,
+                child: _actionTile(
+                    Icons.devices,
+                    'Transfert de groupe (Wi-Fi Direct)',
+                    AppColors.accent,
+                    () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                            builder: (_) => const BatchTransferScreen()),
+                      );
+                    },
+                    wide: true),
               ),
             ],
           ),
-          const SizedBox(height: AppDimens.sm),
-          _actionTile(Icons.wifi_tethering, 'Batch Transfer (Wi-Fi Direct)',
-              AppColors.primary, () {
-            Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const BatchTransferScreen()),
-            );
-          }, wide: true),
           const SizedBox(height: AppDimens.lg),
-          Text('Send a token', style: Theme.of(context).textTheme.titleLarge),
+          Text('Jetons prêts à l’envoi', style: theme.textTheme.titleLarge),
           const SizedBox(height: AppDimens.sm),
           if (tokens.isEmpty)
             const EmptyState(
               icon: Icons.nfc,
-              title: 'No transferable tokens',
-              subtitle: 'Create a token first, then send it via NFC.',
+              title: 'Aucun jeton transférable',
+              subtitle: 'Créez un jeton puis envoyez-le via NFC ou QR.',
             )
           else
             ...tokens.map((t) => Card(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+                  ),
+                  margin: const EdgeInsets.only(bottom: AppDimens.sm),
                   child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: AppDimens.md, vertical: AppDimens.sm),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+                    ),
+                    tileColor: AppColors.surfaceVariant,
                     leading: CircleAvatar(
                       backgroundColor:
-                          AppColors.fromHex(t.colorHex).withValues(alpha: 0.3),
+                          AppColors.fromHex(t.colorHex).withValues(alpha: 0.18),
                       child: Text(t.type.emoji),
                     ),
-                    title: Text(t.type.label),
-                    subtitle: Text(t.metadata ?? 'No description'),
-                    trailing: const Icon(Icons.send),
+                    title: Text(t.type.label,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text(
+                      t.metadata ?? 'Aucune description',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Icon(Icons.send, color: AppColors.primary),
                     onTap: () => _send(t),
                   ),
                 )),

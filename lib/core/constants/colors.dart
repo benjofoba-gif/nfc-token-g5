@@ -7,51 +7,51 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  // ── Core dark surfaces ────────────────────────────────────────────────
-  /// Deep dark navy used as the global scaffold background.
-  static const Color background = Color(0xFF0D0B1E);
+  // ── Core surfaces ───────────────────────────────────────────────────────
+  /// Light background for a clear, minimal finance interface.
+  static const Color background = Color(0xFFF8FAFC);
 
-  /// Elevated card / sheet background.
-  static const Color surface = Color(0xFF1A183A);
+  /// Surface used for cards and panels.
+  static const Color surface = Color(0xFFFFFFFF);
 
-  /// Slightly darker surface variant for nested containers.
-  static const Color surfaceVariant = Color(0xFF12103A);
+  /// Soft surface variant for stacked containers.
+  static const Color surfaceVariant = Color(0xFFF1F5F9);
 
-  // ── Brand purples ─────────────────────────────────────────────────────
-  /// Main brand purple.
-  static const Color primary = Color(0xFF7C3AED);
+  // ── Brand colours ───────────────────────────────────────────────────────
+  /// Main finance teal used across buttons and highlights.
+  static const Color primary = Color(0xFF0F766E);
 
-  /// Light purple for text / icons on dark surfaces.
-  static const Color primaryLight = Color(0xFFA78BFA);
+  /// Light teal for icons and subtle accents.
+  static const Color primaryLight = Color(0xFF5EEAD4);
 
-  /// Deep purple used for shadows / pressed states.
-  static const Color primaryDark = Color(0xFF4C1D95);
+  /// Dark teal for deeper shadows and elevated states.
+  static const Color primaryDark = Color(0xFF0B6E5F);
+
+  /// Secondary accent for accessible callouts.
+  static const Color accent = Color(0xFF2563EB);
 
   // ── Semantic colours ──────────────────────────────────────────────────
-  /// Blue accent for NFC / Bluetooth elements.
-  static const Color accent = Color(0xFF3B82F6);
+  /// Green — received / success / balance growth.
+  static const Color success = Color(0xFF16A34A);
 
-  /// Green — received / valid / success.
-  static const Color success = Color(0xFF10B981);
-
-  /// Amber — expiry / caution.
+  /// Gold — warnings and financial alerts.
   static const Color warning = Color(0xFFF59E0B);
 
-  /// Red — sent / invalid / error.
-  static const Color error = Color(0xFFEF4444);
+  /// Red — error and invalid states.
+  static const Color error = Color(0xFFDC2626);
 
   // ── Text ──────────────────────────────────────────────────────────────
-  static const Color textPrimary = Color(0xFFFFFFFF);
-  static const Color textSecondary = Color(0xFF9CA3AF);
-  static const Color textMuted = Color(0xFF6B7280);
+  static const Color textPrimary = Color(0xFF0F172A);
+  static const Color textSecondary = Color(0xFF475569);
+  static const Color textMuted = Color(0xFF64748B);
 
   // ── Lines ─────────────────────────────────────────────────────────────
-  static const Color border = Color(0xFF2E2D52);
-  static const Color divider = Color(0xFF1E1E3F);
+  static const Color border = Color(0xFFE2E8F0);
+  static const Color divider = Color(0xFFE2E8F0);
 
   // ── Form field specifics ──────────────────────────────────────────────
-  static const Color fieldFill = Color(0xFF1A183A);
-  static const Color fieldBorder = Color(0xFF3730A3);
+  static const Color fieldFill = Color(0xFFF8FAFC);
+  static const Color fieldBorder = Color(0xFFD9E2EC);
 
   // ── Distance indicator thresholds ─────────────────────────────────────
   /// Too far (> 3 cm).
@@ -64,12 +64,12 @@ class AppColors {
   static const Color distanceSafe = success;
 
   // ── Light theme equivalents ───────────────────────────────────────────
-  static const Color lightBackground = Color(0xFFF5F4FB);
+  static const Color lightBackground = Color(0xFFF8FAFC);
   static const Color lightSurface = Color(0xFFFFFFFF);
-  static const Color lightSurfaceVariant = Color(0xFFEDEBFA);
-  static const Color lightTextPrimary = Color(0xFF14122B);
-  static const Color lightTextSecondary = Color(0xFF55546B);
-  static const Color lightBorder = Color(0xFFD9D7EC);
+  static const Color lightSurfaceVariant = Color(0xFFF1F5F9);
+  static const Color lightTextPrimary = Color(0xFF0F172A);
+  static const Color lightTextSecondary = Color(0xFF475569);
+  static const Color lightBorder = Color(0xFFE2E8F0);
 
   /// Accent colour options exposed in Settings.
   static const Map<String, Color> accentOptions = <String, Color>{

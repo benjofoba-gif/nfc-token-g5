@@ -2,6 +2,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart' hide Transaction;
 import 'package:uuid/uuid.dart';
 
+import '../models/access_log_model.dart';
+import '../models/badge_user_model.dart';
 import '../models/contact_model.dart';
 import '../models/token_model.dart';
 import '../models/token_template_model.dart';
@@ -19,7 +21,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
   static const String _dbName = 'nfc_token_app.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   Database? _db;
 
@@ -35,6 +37,7 @@ class DatabaseHelper {
       path,
       version: _dbVersion,
       onCreate: _onCreate,
+      onUpgrade: _onUpgrade,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
     );
   }
@@ -112,6 +115,56 @@ class DatabaseHelper {
         color_hex TEXT
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE badge_users (
+        id         TEXT PRIMARY KEY,
+        nom        TEXT NOT NULL,
+        prenom     TEXT NOT NULL,
+        role       TEXT NOT NULL,
+        is_encoded INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE access_logs (
+        id            TEXT PRIMARY KEY,
+        badge_id      TEXT NOT NULL,
+        badge_name    TEXT NOT NULL,
+        badge_role    TEXT NOT NULL,
+        status        TEXT NOT NULL,
+        denial_reason TEXT,
+        timestamp     TEXT NOT NULL
+      )
+    ''');
+  }
+
+  /// Handles schema migrations between database versions.
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await db.execute('''
+        CREATE TABLE badge_users (
+          id         TEXT PRIMARY KEY,
+          nom        TEXT NOT NULL,
+          prenom     TEXT NOT NULL,
+          role       TEXT NOT NULL,
+          is_encoded INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        )
+      ''');
+      await db.execute('''
+        CREATE TABLE access_logs (
+          id            TEXT PRIMARY KEY,
+          badge_id      TEXT NOT NULL,
+          badge_name    TEXT NOT NULL,
+          badge_role    TEXT NOT NULL,
+          status        TEXT NOT NULL,
+          denial_reason TEXT,
+          timestamp     TEXT NOT NULL
+        )
+      ''');
+    }
   }
 
   // ── Tokens ──────────────────────────────────────────────────────────────
@@ -309,5 +362,83 @@ class DatabaseHelper {
     await db.delete('contacts');
     await db.delete('token_templates');
     await db.delete('user_profile');
+    await db.delete('badge_users');
+    await db.delete('access_logs');
+  }
+
+  // ── Badge Users ──────────────────────────────────────────────────────────
+
+  /// Inserts a badge user (replacing on id conflict).
+  Future<void> insertBadgeUser(BadgeUser user) async {
+    final db = await database;
+    await db.insert('badge_users', user.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// Returns all badge users, newest first.
+  Future<List<BadgeUser>> getAllBadgeUsers() async {
+    final db = await database;
+    final rows = await db.query('badge_users', orderBy: 'created_at DESC');
+    return rows.map(BadgeUser.fromDbMap).toList();
+  }
+
+  /// Returns a badge user by id, or null.
+  Future<BadgeUser?> getBadgeUserById(String id) async {
+    final db = await database;
+    final rows = await db.query('badge_users', where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    return BadgeUser.fromDbMap(rows.first);
+  }
+
+  /// Updates a badge user.
+  Future<void> updateBadgeUser(BadgeUser user) async {
+    final db = await database;
+    await db.update('badge_users', user.toDbMap(),
+        where: 'id = ?', whereArgs: [user.id]);
+  }
+
+  /// Deletes a badge user by id.
+  Future<void> deleteBadgeUser(String id) async {
+    final db = await database;
+    await db.delete('badge_users', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ── Access Logs ──────────────────────────────────────────────────────────
+
+  /// Inserts an access log.
+  Future<void> insertAccessLog(AccessLog log) async {
+    final db = await database;
+    await db.insert('access_logs', log.toDbMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  /// Returns all access logs, newest first.
+  Future<List<AccessLog>> getAllAccessLogs() async {
+    final db = await database;
+    final rows = await db.query('access_logs', orderBy: 'timestamp DESC');
+    return rows.map(AccessLog.fromDbMap).toList();
+  }
+
+  /// Returns access logs filtered by status, newest first.
+  Future<List<AccessLog>> getAccessLogsByStatus(AccessStatus status) async {
+    final db = await database;
+    final rows = await db.query('access_logs',
+        where: 'status = ?',
+        whereArgs: [status.storageValue],
+        orderBy: 'timestamp DESC');
+    return rows.map(AccessLog.fromDbMap).toList();
+  }
+
+  /// Returns access logs sorted by timestamp ascending (oldest first).
+  Future<List<AccessLog>> getAccessLogsAscending() async {
+    final db = await database;
+    final rows = await db.query('access_logs', orderBy: 'timestamp ASC');
+    return rows.map(AccessLog.fromDbMap).toList();
+  }
+
+  /// Purges all access logs.
+  Future<void> deleteAllAccessLogs() async {
+    final db = await database;
+    await db.delete('access_logs');
   }
 }

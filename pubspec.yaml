@@ -35,10 +35,7 @@ dependencies:
 
   # NFC & Connectivity
   nfc_manager: ^3.5.0              # NFC read/write sessions
-  # NOTE: Bluetooth & Wi-Fi Direct are abstracted behind service interfaces
-  # (BluetoothService / WifiDirectService). The legacy plugins
-  # flutter_bluetooth_serial ^0.4.0 and wifi_direct ^0.0.4 do not build on
-  # current Flutter/Gradle, so the transports are stubbed but fully wired.
+  nearby_connections: ^4.3.0      # Nearby Connections API (Quick Share tech)
 
   # Database & Storage
   sqflite: ^2.3.0                 # Local SQLite database
@@ -67,7 +64,7 @@ dependencies:
   qr_flutter: ^4.1.0              # QR code generation fallback
   mobile_scanner: ^5.1.0          # QR code scanner
   pdf: ^3.10.8                    # PDF export for reports
-  printing: ^5.12.0               # Share/preview generated PDFs
+  # printing: ^5.13.0            # Temporarily disabled due to build issues
   csv: ^6.0.0                     # CSV export for transactions
   share_plus: ^9.0.0              # Share exported files
   flutter_local_notifications: ^17.2.1 # Local push notifications

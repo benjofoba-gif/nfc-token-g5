@@ -4,7 +4,7 @@ import 'token_model.dart';
 enum TransferDirection { sent, received }
 
 /// The transport used to complete a transfer.
-enum TransferMethod { nfc, bluetooth, wifiDirect, qrCode }
+enum TransferMethod { nfc, bluetooth, wifiDirect, nearbyShare, qrCode }
 
 /// Persistence + display helpers for [TransferDirection].
 extension TransferDirectionX on TransferDirection {
@@ -30,6 +30,8 @@ extension TransferMethodX on TransferMethod {
         return 'Bluetooth';
       case TransferMethod.wifiDirect:
         return 'Wi-Fi Direct';
+      case TransferMethod.nearbyShare:
+        return 'Nearby Share';
       case TransferMethod.qrCode:
         return 'QR Code';
     }

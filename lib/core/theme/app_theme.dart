@@ -132,6 +132,16 @@ class AppTheme {
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(foregroundColor: accent),
       ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: surface,
+        indicatorColor: accent.withValues(alpha: 0.16),
+        labelTextStyle: WidgetStateProperty.all(
+          AppText.button.copyWith(color: textColor),
+        ),
+        iconTheme: WidgetStateProperty.all(
+          IconThemeData(color: textColor.withValues(alpha: 0.74)),
+        ),
+      ),
       bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: surface,
         shape: const RoundedRectangleBorder(

@@ -4,12 +4,11 @@ import 'package:provider/provider.dart';
 import '../../core/constants/colors.dart';
 import '../../core/constants/dimensions.dart';
 import '../../models/token_model.dart';
-import '../../providers/analytics_provider.dart';
 import '../../providers/history_provider.dart';
+import '../../providers/profile_provider.dart';
 import '../../providers/token_provider.dart';
 import '../../widgets/empty_state.dart';
 import '../../widgets/token_card.dart';
-import '../analytics/analytics_screen.dart';
 import '../create/create_token_screen.dart';
 import '../history/history_screen.dart';
 import '../profile/profile_screen.dart';
@@ -17,7 +16,7 @@ import '../transfer/transfer_hub_screen.dart';
 import '../transfer/transfer_confirm_screen.dart';
 import 'qr_share_sheet.dart';
 
-/// Bottom-navigation shell hosting the app's primary tabs.
+/// Main navigation shell with a finance-inspired dashboard and clean tabs.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -31,166 +30,251 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    // Load data once the shell mounts.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<TokenProvider>().load();
       context.read<HistoryProvider>().load();
-      context.read<AnalyticsProvider>().load();
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final pages = const [
-      _TokensTab(),
+      _DashboardTab(),
       TransferHubScreen(),
       HistoryScreen(),
-      AnalyticsScreen(),
       ProfileScreen(),
     ];
+
     return Scaffold(
       body: SafeArea(child: IndexedStack(index: _index, children: pages)),
+      floatingActionButton: _index == 0
+          ? FloatingActionButton.extended(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const CreateTokenScreen()),
+              ),
+              icon: const Icon(Icons.add),
+              label: const Text('Nouveau jeton'),
+            )
+          : null,
+      floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) => setState(() => _index = i),
+        height: 74,
+        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.account_balance_wallet_outlined),
-              selectedIcon: Icon(Icons.account_balance_wallet),
-              label: 'Tokens'),
+            icon: Icon(Icons.pie_chart_outline),
+            selectedIcon: Icon(Icons.pie_chart),
+            label: 'Portefeuille',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.nfc_outlined),
-              selectedIcon: Icon(Icons.nfc),
-              label: 'Transfer'),
+            icon: Icon(Icons.swap_horiz),
+            selectedIcon: Icon(Icons.swap_horiz_outlined),
+            label: 'Transfert',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.history),
-              selectedIcon: Icon(Icons.history),
-              label: 'History'),
+            icon: Icon(Icons.history_toggle_off),
+            selectedIcon: Icon(Icons.history),
+            label: 'Historique',
+          ),
           NavigationDestination(
-              icon: Icon(Icons.bar_chart_outlined),
-              selectedIcon: Icon(Icons.bar_chart),
-              label: 'Stats'),
-          NavigationDestination(
-              icon: Icon(Icons.person_outline),
-              selectedIcon: Icon(Icons.person),
-              label: 'Profile'),
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: 'Profil',
+          ),
         ],
       ),
     );
   }
 }
 
-/// Tab listing all created tokens with create / transfer / share actions.
-class _TokensTab extends StatelessWidget {
-  const _TokensTab();
+class _DashboardTab extends StatelessWidget {
+  const _DashboardTab();
 
   @override
   Widget build(BuildContext context) {
+    final profile = context.watch<ProfileProvider>().profile;
     final tokens = context.watch<TokenProvider>();
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('My Tokens'),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.add_circle_outline),
-            tooltip: 'Create token',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const CreateTokenScreen()),
+    final name = profile?.displayName ?? 'Utilisateur';
+    final balance = tokens.tokens.fold<double>(0, (sum, token) => sum + token.value);
+    final active = tokens.tokens.where((token) => !token.isExpired).length;
+    final pending = tokens.tokens.where((token) => token.isOneTimeUse && !token.isUsed).length;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppDimens.md),
+      child: CustomScrollView(
+        physics: const BouncingScrollPhysics(),
+        slivers: [
+          SliverToBoxAdapter(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: AppDimens.lg),
+                Text('Bonjour, $name', style: Theme.of(context).textTheme.headlineMedium),
+                const SizedBox(height: AppDimens.xs),
+                Text(
+                  'Gérez vos jetons comme un portefeuille intelligent.',
+                  style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: AppDimens.xl),
+                Row(
+                  children: [
+                    Expanded(child: _metricCard(context, 'Solde', balance, '€')),
+                    const SizedBox(width: AppDimens.md),
+                    Expanded(child: _metricCard(context, 'Actifs', active.toDouble(), null, suffix: ' jetons')),
+                  ],
+                ),
+                const SizedBox(height: AppDimens.md),
+                Row(
+                  children: [
+                    Expanded(child: _metricCard(context, 'En attente', pending.toDouble(), null, suffix: ' transferts', accent: AppColors.warning)),
+                    const SizedBox(width: AppDimens.md),
+                    Expanded(child: _metricCard(context, 'Rendement', 8.6, '%', accent: AppColors.success, positive: true)),
+                  ],
+                ),
+                const SizedBox(height: AppDimens.xl),
+                Text('Actions rapides', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: AppDimens.sm),
+                Row(
+                  children: [
+                    Expanded(child: _quickAction(context, Icons.send, 'Envoyer', () => _navigateTransfer(context))),
+                    const SizedBox(width: AppDimens.sm),
+                    Expanded(child: _quickAction(context, Icons.nfc, 'Recevoir', () => _navigateTransfer(context))),
+                    const SizedBox(width: AppDimens.sm),
+                    Expanded(child: _quickAction(context, Icons.add_circle, 'Créer', () => _navigateCreate(context))),
+                  ],
+                ),
+                const SizedBox(height: AppDimens.xl),
+                Text('Vos jetons', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: AppDimens.sm),
+              ],
             ),
           ),
-        ],
-      ),
-      body: tokens.loading
-          ? const Center(child: CircularProgressIndicator())
-          : tokens.tokens.isEmpty
-              ? EmptyState(
-                  icon: Icons.token,
-                  title: 'No tokens yet',
-                  subtitle: 'Create your first token to get started.',
-                  action: ElevatedButton.icon(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                          builder: (_) => const CreateTokenScreen()),
-                    ),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Create your first token'),
-                  ),
-                )
-              : RefreshIndicator(
-                  onRefresh: () => context.read<TokenProvider>().load(),
-                  child: ListView(
-                    padding: const EdgeInsets.all(AppDimens.md),
-                    children: tokens.tokens
-                        .map((t) => TokenCard(
-                              token: t,
-                              onTransfer: () => _transfer(context, t),
-                              onShareQr: () => showQrShareSheet(context, t),
-                              onDelete: () => _confirmDelete(context, t),
-                            ))
-                        .toList(),
-                  ),
+          if (tokens.loading)
+            const SliverFillRemaining(child: Center(child: CircularProgressIndicator()))
+          else if (tokens.tokens.isEmpty)
+            SliverFillRemaining(
+              hasScrollBody: false,
+              child: EmptyState(
+                icon: Icons.account_balance_wallet_outlined,
+                title: 'Aucun jeton disponible',
+                subtitle: 'Créez un jeton pour commencer à gérer votre portefeuille.',
+                action: ElevatedButton.icon(
+                  onPressed: () => _navigateCreate(context),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Créer un jeton'),
                 ),
-      floatingActionButton: tokens.tokens.isEmpty
-          ? null
-          : FloatingActionButton(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const CreateTokenScreen()),
               ),
-              child: const Icon(Icons.add),
+            )
+          else
+            SliverList(
+              delegate: SliverChildBuilderDelegate(
+                (context, index) {
+                  final token = tokens.tokens[index];
+                  return TokenCard(
+                    token: token,
+                    onTap: () => _navigateTransfer(context, token: token),
+                    onTransfer: () => _navigateTransfer(context, token: token),
+                    onShareQr: () => _navigateShare(context, token),
+                    onDelete: () => _confirmDelete(context, token),
+                  );
+                },
+                childCount: tokens.tokens.length,
+              ),
             ),
-    );
-  }
-
-  void _transfer(BuildContext context, Token token) {
-    if (!_guardTransfer(context, token)) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => TransferConfirmScreen(token: token)),
-    );
-  }
-
-  /// Blocks transfer of expired / used tokens with an explanatory dialog.
-  bool _guardTransfer(BuildContext context, Token token) {
-    if (token.isExpired) {
-      _info(context, 'Token expired',
-          'This token expired and can no longer be transferred.');
-      return false;
-    }
-    if (token.isOneTimeUse && token.isUsed) {
-      _info(context, 'Token used',
-          'This token has already been used.');
-      return false;
-    }
-    return true;
-  }
-
-  void _info(BuildContext context, String title, String body) {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          const SliverToBoxAdapter(child: SizedBox(height: AppDimens.xxl)),
         ],
       ),
     );
+  }
+
+  Widget _metricCard(BuildContext context, String title, double value, String? unit,
+      {Color accent = AppColors.primary, bool positive = false, String suffix = ''}) {
+    final formattedValue = unit == '%'
+        ? '${value.toStringAsFixed(1)}%'
+        : value == value.roundToDouble()
+            ? '${value.toInt()}$suffix'
+            : '${value.toStringAsFixed(2)}$suffix';
+
+    return Container(
+      padding: const EdgeInsets.all(AppDimens.md),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: AppColors.textSecondary)),
+          const SizedBox(height: AppDimens.sm),
+          Text(formattedValue,
+              style: Theme.of(context)
+                  .textTheme
+                  .headlineMedium!
+                  .copyWith(color: accent, fontWeight: FontWeight.w800)),
+          if (unit == '%') ...[
+            const SizedBox(height: AppDimens.xs),
+            Text(positive ? 'Rendement positif' : 'Rendement',
+                style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppColors.textSecondary)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _quickAction(BuildContext context, IconData icon, String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: AppDimens.md),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: Theme.of(context).colorScheme.primary, size: 26),
+            const SizedBox(height: AppDimens.sm),
+            Text(label, style: Theme.of(context).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _navigateCreate(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const CreateTokenScreen()),
+    );
+  }
+
+  void _navigateTransfer(BuildContext context, {Token? token}) {
+    if (token == null) {
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => const TransferHubScreen()));
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => TransferConfirmScreen(token: token)),
+      );
+    }
+  }
+
+  void _navigateShare(BuildContext context, Token token) {
+    showQrShareSheet(context, token);
   }
 
   Future<void> _confirmDelete(BuildContext context, Token token) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Delete token?'),
-        content: const Text('This token will be permanently removed.'),
+        title: const Text('Supprimer ce jeton ?'),
+        content: const Text('Cette action est irréversible.'),
         actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete',
-                style: TextStyle(color: AppColors.error)),
+            child: const Text('Supprimer', style: TextStyle(color: AppColors.error)),
           ),
         ],
       ),

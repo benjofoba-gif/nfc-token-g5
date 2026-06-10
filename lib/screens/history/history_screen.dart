@@ -22,11 +22,11 @@ class HistoryScreen extends StatelessWidget {
     final history = context.watch<HistoryProvider>();
     return Scaffold(
       appBar: AppBar(
-        title: const Text('History'),
+        title: const Text('Historique'),
         actions: [
           IconButton(
             icon: const Icon(Icons.ios_share),
-            tooltip: 'Export',
+            tooltip: 'Exporter',
             onPressed: () => _exportSheet(context, history),
           ),
         ],
@@ -37,32 +37,67 @@ class HistoryScreen extends StatelessWidget {
             padding: const EdgeInsets.all(AppDimens.md),
             child: TextField(
               onChanged: history.setQuery,
-              decoration: const InputDecoration(
-                hintText: 'Search by type, value or device',
-                prefixIcon: Icon(Icons.search),
+              decoration: InputDecoration(
+                filled: true,
+                fillColor: AppColors.lightSurface,
+                hintText: 'Rechercher type, valeur ou appareil',
+                prefixIcon: const Icon(Icons.search),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+                  borderSide: BorderSide.none,
+                ),
               ),
             ),
           ),
           _filterTabs(context, history),
           const SizedBox(height: AppDimens.sm),
+          Container(
+            margin: const EdgeInsets.symmetric(horizontal: AppDimens.md),
+            padding: const EdgeInsets.all(AppDimens.md),
+            decoration: BoxDecoration(
+              color: AppColors.lightSurface,
+              borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _summaryItem('Reçus',
+                    '+${history.totalReceived.toStringAsFixed(2)}', AppColors.success),
+                _summaryItem('Envoyés',
+                    '-${history.totalSent.toStringAsFixed(2)}', AppColors.error),
+                _summaryItem('Total', '${history.count}', AppColors.textPrimary),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppDimens.sm),
           Expanded(
             child: history.visible.isEmpty
                 ? const EmptyState(
                     icon: Icons.receipt_long,
-                    title: 'No transactions yet',
-                    subtitle: 'Your sent and received tokens will appear here.')
+                    title: 'Aucune transaction',
+                    subtitle:
+                        'Vos envois et réceptions s’afficheront ici.',
+                  )
                 : RefreshIndicator(
                     onRefresh: () => context.read<HistoryProvider>().load(),
                     child: ListView.separated(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: AppDimens.md, vertical: AppDimens.sm),
                       itemCount: history.visible.length,
-                      separatorBuilder: (context, index) => const Divider(height: 1),
+                      separatorBuilder: (context, index) => Divider(
+                          height: AppDimens.md,
+                          color: AppColors.border.withValues(alpha: 0.7)),
                       itemBuilder: (context, i) {
                         final tx = history.visible[i];
                         return Dismissible(
                           key: ValueKey(tx.id),
                           direction: DismissDirection.endToStart,
                           background: Container(
-                            color: AppColors.error,
+                            decoration: BoxDecoration(
+                              color: AppColors.error,
+                              borderRadius: BorderRadius.circular(AppDimens.radiusLarge),
+                            ),
                             alignment: Alignment.centerRight,
                             padding: const EdgeInsets.only(right: AppDimens.lg),
                             child: const Icon(Icons.delete, color: Colors.white),
@@ -79,7 +114,6 @@ class HistoryScreen extends StatelessWidget {
                     ),
                   ),
           ),
-          _summaryStrip(context, history),
         ],
       ),
     );
@@ -87,9 +121,9 @@ class HistoryScreen extends StatelessWidget {
 
   Widget _filterTabs(BuildContext context, HistoryProvider history) {
     final labels = {
-      HistoryFilter.all: 'All',
-      HistoryFilter.sent: 'Sent',
-      HistoryFilter.received: 'Received',
+      HistoryFilter.all: 'Tous',
+      HistoryFilter.sent: 'Envoyés',
+      HistoryFilter.received: 'Reçus',
     };
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -110,25 +144,6 @@ class HistoryScreen extends StatelessWidget {
             ),
           );
         }).toList(),
-      ),
-    );
-  }
-
-  Widget _summaryStrip(BuildContext context, HistoryProvider history) {
-    return Container(
-      padding: const EdgeInsets.all(AppDimens.md),
-      decoration: const BoxDecoration(
-        border: Border(top: BorderSide(color: AppColors.border)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _summaryItem('Received',
-              '+${history.totalReceived.toStringAsFixed(2)}', AppColors.success),
-          _summaryItem('Sent', '-${history.totalSent.toStringAsFixed(2)}',
-              AppColors.error),
-          _summaryItem('Count', '${history.count}', AppColors.textPrimary),
-        ],
       ),
     );
   }
@@ -155,17 +170,17 @@ class HistoryScreen extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Transaction Details',
+            Text('Détails de la transaction',
                 style: Theme.of(context).textTheme.headlineMedium),
             const SizedBox(height: AppDimens.md),
-            _row('Direction', tx.direction.label),
+            _row('Sens', tx.direction.label),
             _row('Type', '${tx.tokenType.emoji} ${tx.tokenType.label}'),
-            _row('Value', CurrencyFormatter.format(tx.tokenValue, tx.currency)),
-            _row('Device', tx.deviceName),
-            _row('Method', tx.method.label),
-            _row('Time', DateFormatter.dateTime(tx.timestamp)),
+            _row('Montant', CurrencyFormatter.format(tx.tokenValue, tx.currency)),
+            _row('Appareil', tx.deviceName),
+            _row('Mode', tx.method.label),
+            _row('Date', DateFormatter.dateTime(tx.timestamp)),
             if (tx.transferNote != null) _row('Note', tx.transferNote!),
-            _row('Status', tx.wasSuccessful ? 'Successful' : 'Failed'),
+            _row('Statut', tx.wasSuccessful ? 'Réussi' : 'Échoué'),
           ],
         ),
       ),
@@ -197,7 +212,7 @@ class HistoryScreen extends StatelessWidget {
           children: [
             ListTile(
               leading: const Icon(Icons.picture_as_pdf),
-              title: const Text('Export as PDF'),
+              title: const Text('Exporter en PDF'),
               onTap: () {
                 Navigator.pop(context);
                 export.exportPdf(history.all);
@@ -205,7 +220,7 @@ class HistoryScreen extends StatelessWidget {
             ),
             ListTile(
               leading: const Icon(Icons.table_chart),
-              title: const Text('Export as CSV'),
+              title: const Text('Exporter en CSV'),
               onTap: () {
                 Navigator.pop(context);
                 export.exportCsv(history.all);

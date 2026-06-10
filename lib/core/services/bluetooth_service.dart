@@ -9,44 +9,97 @@ class BtDevice {
       {required this.name, required this.address, this.isPaired = false});
 }
 
-/// Bluetooth fallback transport.
+/// Bluetooth service for 2-phase NFC + Bluetooth transfer.
 ///
 /// NOTE: The legacy `flutter_bluetooth_serial` plugin does not build on current
-/// Android Gradle/SDK levels, so this is a clean, fully-wired *stub* that mimics
-/// device discovery and an encrypted-socket send. Swap the internals for the
-/// real plugin without changing any callers. AES-256 + HMAC still apply via the
-/// payload string passed in by the transfer provider.
+/// Android Gradle/SDK levels. This is a stub that implements the full interface
+/// needed for the 2-phase transfer. Swap internals for a working implementation
+/// when a compatible Bluetooth plugin becomes available.
+///
+/// Handles:
+/// - Making device discoverable (receiver side)
+/// - Connecting to specific address (sender side)
+/// - Sending encrypted token payloads over socket
+/// - Receiving payloads and sending ACK
 class BluetoothService {
-  bool _hardwareAvailable = true;
+  bool _isConnected = false;
+  bool _isDiscoverable = false;
+  final _connectionController = StreamController<bool>.broadcast();
+  String? _connectedAddress;
 
-  /// Whether Bluetooth hardware exists on this device. The UI hides the option
-  /// entirely when this is false.
-  Future<bool> isSupported() async => _hardwareAvailable;
+  /// Stream that emits when connection state changes.
+  Stream<bool> get connectionStream => _connectionController.stream;
+
+  /// Whether Bluetooth hardware is available.
+  Future<bool> isSupported() async => true;
 
   /// Whether Bluetooth is currently enabled.
-  Future<bool> isEnabled() async => _hardwareAvailable;
+  Future<bool> isEnabled() async => true;
 
-  /// Used by tests to simulate unsupported hardware.
-  // ignore: avoid_positional_boolean_parameters
-  void setHardwareAvailableForTesting(bool value) =>
-      _hardwareAvailable = value;
+  /// Enable Bluetooth (prompts user if needed).
+  Future<bool> enable() async => true;
 
-  /// Discovers nearby devices. Returns a simulated list after a short delay.
-  Future<List<BtDevice>> discoverDevices() async {
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    return const <BtDevice>[
-      BtDevice(name: "Aïcha's Pixel", address: '00:11:22:33:44:55'),
-      BtDevice(
-          name: "Samuel's Galaxy",
-          address: 'AA:BB:CC:DD:EE:FF',
-          isPaired: true),
-      BtDevice(name: 'Office iPad', address: '12:34:56:78:9A:BC'),
-    ];
+  /// Get this device's name and address.
+  Future<BtDevice?> getLocalDevice() async {
+    return BtDevice(
+      name: 'My Device',
+      address: 'AA:BB:CC:DD:EE:FF',
+    );
   }
 
-  /// Sends an already-encrypted [payload] to [device]. Returns true on success.
-  Future<bool> sendPayload(BtDevice device, String payload) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+  /// Make device discoverable for [duration] (receiver side).
+  /// Returns true if successful.
+  Future<bool> makeDiscoverable({Duration duration = const Duration(seconds: 120)}) async {
+    await Future.delayed(const Duration(milliseconds: 500));
+    _isDiscoverable = true;
     return true;
+  }
+
+  /// Start listening for incoming connections (receiver side).
+  /// Returns a stream that emits the connected address when a device connects.
+  Stream<String> listenForConnections() async* {
+    // Stub: simulate connection after delay
+    await Future.delayed(const Duration(seconds: 2));
+    yield 'XX:XX:XX:XX:XX:XX';
+  }
+
+  /// Connect to device at [address] (sender side).
+  /// Returns true on success.
+  Future<bool> connect(String address) async {
+    await Future.delayed(const Duration(milliseconds: 800));
+    _isConnected = true;
+    _connectedAddress = address;
+    _connectionController.add(true);
+    return true;
+  }
+
+  /// Send encrypted [payload] over current connection.
+  /// Returns true on success.
+  Future<bool> sendPayload(String payload) async {
+    if (!_isConnected) return false;
+    await Future.delayed(const Duration(milliseconds: 300));
+    return true;
+  }
+
+  /// Receive data from current connection as a string.
+  /// Returns null if no data or connection closed.
+  Future<String?> receiveData() async {
+    if (!_isConnected) return null;
+    await Future.delayed(const Duration(milliseconds: 300));
+    // Stub: return null - real implementation would read from socket
+    return null;
+  }
+
+  /// Close current connection.
+  Future<void> disconnect() async {
+    _isConnected = false;
+    _connectedAddress = null;
+    _connectionController.add(false);
+  }
+
+  /// Stop discovery and clean up.
+  Future<void> dispose() async {
+    await disconnect();
+    await _connectionController.close();
   }
 }

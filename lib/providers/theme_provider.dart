@@ -14,10 +14,10 @@ class ThemeProvider extends ChangeNotifier {
   static const _modeKey = 'theme_mode';
   static const _accentKey = 'accent_name';
 
-  ThemeMode _mode = ThemeMode.dark;
-  String _accentName = 'Purple';
+  ThemeMode _mode = ThemeMode.light;
+  String _accentName = 'Blue';
 
-  /// Current theme mode (defaults to dark).
+  /// Current theme mode (defaults to light).
   ThemeMode get mode => _mode;
 
   /// Whether dark mode is active.

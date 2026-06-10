@@ -1,17 +1,22 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/constants/dimensions.dart';
 import '../core/services/bluetooth_service.dart';
 import '../core/services/encryption_service.dart';
+import '../core/services/nearby_share_service.dart';
 import '../core/services/nfc_service.dart';
 import '../core/services/notification_service.dart';
 import '../core/services/wifi_direct_service.dart';
+import '../core/services/transfer_orchestrator.dart';
 import '../database/database_helper.dart';
 import '../models/token_model.dart';
 import '../models/transaction_model.dart';
+import '../models/transfer_state_model.dart';
 
 /// Lifecycle of a transfer session, surfaced to the transfer screens.
 enum TransferState {
@@ -37,21 +42,36 @@ class TransferProvider extends ChangeNotifier {
     NotificationService? notifications,
     BluetoothService? bluetooth,
     WifiDirectService? wifiDirect,
+    NearbyShareService? nearbyShare,
     DatabaseHelper? db,
   })  : _nfc = nfc,
         _encryption = encryption,
         _notifications = notifications,
         _bluetooth = bluetooth ?? BluetoothService(),
         _wifiDirect = wifiDirect ?? WifiDirectService(),
-        _db = db ?? DatabaseHelper.instance;
+        _nearbyShare = nearbyShare ?? NearbyShareService(),
+        _db = db ?? DatabaseHelper.instance,
+        _orchestratorState = TransferStateNotifier() {
+    _orchestrator = TransferOrchestrator(
+      nfcService: nfc,
+      wifiService: _wifiDirect,
+      db: _db,
+      crypto: encryption,
+      state: _orchestratorState,
+    );
+  }
 
   final NfcService _nfc;
   final EncryptionService _encryption;
   final NotificationService? _notifications;
   final BluetoothService _bluetooth;
   final WifiDirectService _wifiDirect;
+  final NearbyShareService _nearbyShare;
   final DatabaseHelper _db;
   final Uuid _uuid = const Uuid();
+
+  late final TransferOrchestrator _orchestrator;
+  final TransferStateNotifier _orchestratorState;
 
   static const Duration _stableThreshold = Duration(milliseconds: 300);
 
@@ -82,14 +102,29 @@ class TransferProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Expose Bluetooth/Wi-Fi services for the connection-picker UIs.
+  /// Expose Bluetooth/Wi-Fi/Nearby services for the connection-picker UIs.
   BluetoothService get bluetooth => _bluetooth;
   WifiDirectService get wifiDirect => _wifiDirect;
+  NearbyShareService get nearbyShare => _nearbyShare;
 
-  /// Builds the encrypted, signed payload for [token], tagging the sender.
+  /// Expose the orchestrator state for UI to observe Wi-Fi Direct transfer phases.
+  TransferStateNotifier get orchestratorState => _orchestratorState;
+
+  /// Builds a transferable payload for [token], tagging the sender.
+  /// Uses base64-encoded JSON with a SHA-256 integrity hash.
+  /// NOT device-specific encryption so any device can receive it.
   String buildPayload(Token token, String senderName) {
-    final payload = token.toJson()..['_sender'] = senderName;
-    return _encryption.encryptPayload(payload);
+    final payload = token.toJson()
+      ..['_sender'] = senderName
+      ..['_timestamp'] = DateTime.now().toIso8601String();
+    final jsonStr = jsonEncode(payload);
+    final integrity = sha256.convert(utf8.encode(jsonStr)).toString();
+    final envelope = {
+      'v': '1',
+      'data': base64Encode(utf8.encode(jsonStr)),
+      'hash': integrity,
+    };
+    return base64Encode(utf8.encode(jsonEncode(envelope)));
   }
 
   // ── NFC send ───────────────────────────────────────────────────────────
@@ -97,7 +132,7 @@ class TransferProvider extends ChangeNotifier {
   /// Runs the full NFC send flow for [token].
   ///
   /// Waits until the simulated distance is ≤ 4 cm and stable for 300 ms, then
-  /// writes the encrypted payload. Returns the created [Transaction] on success
+  /// writes the transferable payload. Returns the created [Transaction] on success
   /// or null on failure (state reflects the reason).
   Future<Transaction?> sendViaNfc(
     Token token, {
@@ -216,8 +251,12 @@ class TransferProvider extends ChangeNotifier {
   }) async {
     _undoConsumed = false;
     _set(TransferState.transferring);
-    final ok =
-        await _bluetooth.sendPayload(device, buildPayload(token, senderName));
+    final connected = await _bluetooth.connect(device.address);
+    if (!connected) {
+      _set(TransferState.error, error: 'Bluetooth connection failed.');
+      return null;
+    }
+    final ok = await _bluetooth.sendPayload(buildPayload(token, senderName));
     if (!ok) {
       _set(TransferState.error, error: 'Bluetooth transfer failed.');
       return null;
@@ -271,6 +310,248 @@ class TransferProvider extends ChangeNotifier {
     return txs;
   }
 
+  // ── Wi-Fi Direct 2-phase transfer (NFC + Wi-Fi) ─────────────────────────────
+
+  /// Initiates a 2-phase NFC + Wi-Fi Direct send for a single [token].
+  /// Phase 1: NFC handshake as proximity trigger
+  /// Phase 2: Wi-Fi Direct encrypted transfer
+  Future<void> sendViaWifiDirect2Phase(Token token) async {
+    await _orchestrator.initiateSend(token);
+  }
+
+  /// Initiates a 2-phase NFC + Wi-Fi Direct receive.
+  /// Phase 1: NFC handshake as proximity trigger
+  /// Phase 2: Wi-Fi Direct encrypted transfer
+  Future<void> receiveViaWifiDirect2Phase() async {
+    await _orchestrator.initiateReceive();
+  }
+
+  /// Cancels an ongoing 2-phase Wi-Fi Direct transfer.
+  Future<void> cancelWifiDirect2Phase() async {
+    await _orchestrator.cancel();
+  }
+
+  // ── Nearby Share (Quick Share technology) ────────────────────────────────────
+
+  StreamSubscription<Map<String, dynamic>>? _nearbyPayloadSub;
+
+  /// Sends [token] to a nearby device using Google's Nearby Connections API.
+  /// This is the same tech behind Quick Share — uses BLE for discovery,
+  /// then auto-upgrades to Wi-Fi Direct for fast transfer.
+  Future<Transaction?> sendViaNearbyShare(
+    Token token, {
+    required String senderName,
+    String? note,
+    bool notificationsEnabled = true,
+  }) async {
+    _undoConsumed = false;
+    _set(TransferState.scanning);
+
+    // Check permissions
+    final permitted = await _nearbyShare.checkPermissions();
+    if (!permitted) {
+      _set(TransferState.error, error: _nearbyShare.errorMessage ?? 'Permissions denied');
+      return null;
+    }
+
+    // Start advertising so the receiver can find us
+    final advertised = await _nearbyShare.startAdvertising(senderName);
+    if (!advertised) {
+      _set(TransferState.error, error: _nearbyShare.errorMessage ?? 'Could not start advertising');
+      return null;
+    }
+
+    // Wait for a connection (timeout 60s — give receiver more time to discover)
+    NearbyShareState connected;
+    try {
+      connected = await _nearbyShare.stateStream
+          .firstWhere(
+            (s) => s == NearbyShareState.connected || s == NearbyShareState.error,
+            orElse: () => NearbyShareState.error,
+          )
+          .timeout(const Duration(seconds: 60), onTimeout: () => NearbyShareState.error);
+    } catch (_) {
+      connected = NearbyShareState.error;
+    }
+
+    if (connected != NearbyShareState.connected) {
+      await _nearbyShare.stopAll();
+      _set(TransferState.error,
+          error: _nearbyShare.errorMessage ?? 'No device connected in time');
+      return null;
+    }
+
+    // Wait a moment for the connection to fully stabilize on both sides
+    await Future.delayed(const Duration(seconds: 1));
+
+    // Send the token payload
+    _set(TransferState.transferring);
+    final endpointId = _nearbyShare.connectedEndpointId!;
+    final payload = {
+      'sessionId': _uuid.v4(),
+      'token': token.toJson(),
+      'senderName': senderName,
+      'sentAt': DateTime.now().toIso8601String(),
+    };
+    await _nearbyShare.sendTokenPayload(endpointId, payload);
+
+    // Wait for the payload to be delivered (2s to ensure receiver gets it)
+    await Future.delayed(const Duration(seconds: 2));
+
+    final tx = await _recordSend(
+      token,
+      method: TransferMethod.nearbyShare,
+      deviceName: _nearbyShare.connectedEndpointName ?? 'Nearby device',
+      note: note,
+      notificationsEnabled: notificationsEnabled,
+    );
+
+    await _nearbyShare.stopAll();
+    _set(TransferState.success);
+    return tx;
+  }
+
+  /// Starts listening for a nearby token transfer.
+  /// Returns the received [Transaction] or null on failure.
+  Future<Transaction?> receiveViaNearbyShare({
+    required String userName,
+    bool notificationsEnabled = true,
+  }) async {
+    _set(TransferState.scanning);
+
+    // Check permissions
+    final permitted = await _nearbyShare.checkPermissions();
+    if (!permitted) {
+      _set(TransferState.error, error: _nearbyShare.errorMessage ?? 'Permissions denied');
+      return null;
+    }
+
+    // Set up payload listener BEFORE anything else so we never miss data
+    final completer = Completer<Transaction?>();
+    _nearbyPayloadSub = _nearbyShare.receivedPayload.listen((data) async {
+      if (completer.isCompleted) return;
+
+      final senderName = data['senderName'] as String? ?? 'Unknown';
+      final tokenData = data['token'] as Map<String, dynamic>?;
+      if (tokenData == null) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+
+      Token token;
+      try {
+        token = Token.fromJson(tokenData)..id = _uuid.v4();
+      } catch (_) {
+        if (!completer.isCompleted) completer.complete(null);
+        return;
+      }
+
+      await _db.insertToken(token);
+      final tx = Transaction(
+        id: _uuid.v4(),
+        tokenId: token.id,
+        tokenType: token.type,
+        tokenValue: token.value,
+        currency: token.currency,
+        direction: TransferDirection.received,
+        deviceName: senderName,
+        timestamp: DateTime.now(),
+        method: TransferMethod.nearbyShare,
+      );
+      await _db.insertTransaction(tx);
+      await _db.updateContactTransferCount(senderName);
+
+      _lastReceivedToken = token;
+      _lastTransaction = tx;
+
+      if (notificationsEnabled && _notifications != null) {
+        await _notifications.showReceived(
+          type: token.type,
+          value: token.value,
+          currency: token.currency,
+          deviceName: senderName,
+        );
+      }
+
+      if (!completer.isCompleted) completer.complete(tx);
+    });
+
+    // Start discovering
+    final discovering = await _nearbyShare.startDiscovering(userName);
+    if (!discovering) {
+      await _nearbyPayloadSub?.cancel();
+      _nearbyPayloadSub = null;
+      _set(TransferState.error, error: _nearbyShare.errorMessage ?? 'Could not start discovery');
+      return null;
+    }
+
+    // Poll for discovered endpoints (timeout 60s)
+    final endpointDeadline = DateTime.now().add(const Duration(seconds: 60));
+    while (_nearbyShare.discoveredEndpoints.isEmpty &&
+        DateTime.now().isBefore(endpointDeadline) &&
+        _nearbyShare.state != NearbyShareState.error) {
+      await Future.delayed(const Duration(milliseconds: 500));
+    }
+
+    // Auto-connect to the first discovered endpoint
+    if (_nearbyShare.discoveredEndpoints.isEmpty) {
+      await _nearbyPayloadSub?.cancel();
+      _nearbyPayloadSub = null;
+      await _nearbyShare.stopAll();
+      _set(TransferState.timeout, error: 'No nearby device found. Make sure the sender is advertising.');
+      return null;
+    }
+
+    final endpoint = _nearbyShare.discoveredEndpoints.first;
+    await _nearbyShare.requestConnection(userName, endpoint.id);
+
+    // Wait for connection (timeout 30s)
+    NearbyShareState connected;
+    try {
+      connected = await _nearbyShare.stateStream
+          .firstWhere(
+            (s) => s == NearbyShareState.connected || s == NearbyShareState.error,
+            orElse: () => NearbyShareState.error,
+          )
+          .timeout(const Duration(seconds: 30), onTimeout: () => NearbyShareState.error);
+    } catch (_) {
+      connected = NearbyShareState.error;
+    }
+
+    if (connected != NearbyShareState.connected) {
+      await _nearbyPayloadSub?.cancel();
+      _nearbyPayloadSub = null;
+      await _nearbyShare.stopAll();
+      _set(TransferState.error, error: _nearbyShare.errorMessage ?? 'Connection failed');
+      return null;
+    }
+
+    _set(TransferState.transferring);
+
+    // Wait for payload with timeout (60s — give sender plenty of time)
+    final tx = await completer.future
+        .timeout(const Duration(seconds: 60), onTimeout: () => null);
+
+    await _nearbyPayloadSub?.cancel();
+    _nearbyPayloadSub = null;
+    await _nearbyShare.stopAll();
+
+    if (tx != null) {
+      _set(TransferState.success);
+    } else {
+      _set(TransferState.error, error: 'No token received.');
+    }
+    return tx;
+  }
+
+  /// Stops any ongoing Nearby Share operation.
+  Future<void> stopNearbyShare() async {
+    await _nearbyPayloadSub?.cancel();
+    _nearbyPayloadSub = null;
+    await _nearbyShare.stopAll();
+    _set(TransferState.idle);
+  }
+
   // ── QR fallback ────────────────────────────────────────────────────────
 
   /// Encodes [token] to an encrypted QR payload string.
@@ -306,7 +587,8 @@ class TransferProvider extends ChangeNotifier {
 
   // ── Shared helpers ───────────────────────────────────────────────────────
 
-  /// Decrypts/validates [raw], persists the received token + transaction.
+  /// Parses a transferable payload [raw], validates integrity, persists the
+  /// received token + transaction.
   Future<Transaction?> _ingestPayload(
     String raw, {
     required TransferMethod method,
@@ -314,13 +596,37 @@ class TransferProvider extends ChangeNotifier {
   }) async {
     Map<String, dynamic> json;
     try {
-      json = _encryption.decryptPayload(raw);
-    } on TokenDecryptionException catch (e) {
-      _set(TransferState.error, error: e.message);
-      return null;
+      // Decode the outer envelope
+      final envelopeStr = utf8.decode(base64Decode(raw));
+      final envelope = jsonDecode(envelopeStr) as Map<String, dynamic>;
+
+      // Verify integrity hash
+      final dataB64 = envelope['data'] as String?;
+      final expectedHash = envelope['hash'] as String?;
+      if (dataB64 == null || expectedHash == null) {
+        _set(TransferState.error, error: 'Invalid token format');
+        return null;
+      }
+
+      final jsonStr = utf8.decode(base64Decode(dataB64));
+      final actualHash = sha256.convert(utf8.encode(jsonStr)).toString();
+      if (actualHash != expectedHash) {
+        _set(TransferState.error, error: 'Token integrity check failed');
+        return null;
+      }
+
+      json = jsonDecode(jsonStr) as Map<String, dynamic>;
     } catch (_) {
-      _set(TransferState.error, error: 'Unrecognized token format');
-      return null;
+      // Try legacy encrypted format for backward compatibility
+      try {
+        json = _encryption.decryptPayload(raw);
+      } on TokenDecryptionException catch (e) {
+        _set(TransferState.error, error: e.message);
+        return null;
+      } catch (_) {
+        _set(TransferState.error, error: 'Unrecognized token format');
+        return null;
+      }
     }
 
     final senderName = (json['_sender'] as String?) ?? 'Unknown device';
@@ -454,6 +760,7 @@ class TransferProvider extends ChangeNotifier {
   @override
   void dispose() {
     _stopDistance();
+    _orchestrator.dispose();
     super.dispose();
   }
 }
